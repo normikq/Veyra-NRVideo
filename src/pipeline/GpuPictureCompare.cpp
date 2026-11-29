@@ -270,7 +270,7 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     states_.transition(list, luma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (!rgb) states_.transition(list, chroma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-    // kBandLevels on the 8-bit scale; P010 stores 10 bits << 6 (8 levels -> 2048).
+    // kBandLevels on the 8-bit scale; P010 stores 10 bits << 6 (16 levels -> 4096).
     const unsigned band = deep ? ((kBandLevels * 1023u + 127u) / 255u) << 6 : kBandLevels;
     const unsigned storedPerLevel = deep ? 256u : 1u;
     const unsigned chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;

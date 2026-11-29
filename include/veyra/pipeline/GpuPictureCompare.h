@@ -48,12 +48,18 @@ public:
     // is kept and the next sample starts a new reference.
     static constexpr DWORD kWaitMs = 50;
     // Band in 8-bit levels. The capture-card band (PictureCompare.h, 3 levels)
-    // is too narrow for encoded pictures: a near-still PS5 stream captured from
-    // the Moonlight window (2026-11-29, 2560x1440, 2600 samples) had 500-2000
-    // components 4-7 levels off between repeats (maxDiff 5: 649, 6: 805, 7: 310,
-    // 8: 67 samples), so every sample became a new picture. Changed elements
-    // (cursor, HUD) differ by 214-255 levels and stay new pictures.
-    static constexpr unsigned kBandLevels = 8;
+    // is far too narrow for encoded pictures. Field runs 2026-11-29, a 30 fps
+    // PS5 game streamed by ProsperoSunshine and captured from the Moonlight
+    // window at 2560x1440 60 Hz, with the 30 fps cadence as ground truth
+    // (a sample between two new pictures is a repeat):
+    //  - 3 levels: no sample ever repeated (repeats differ 4-7 levels in
+    //    500-2000 components of a still picture).
+    //  - 8 levels: about 16% of repeats stayed new (repeat maxDiff median 14,
+    //    99th percentile 40; new pictures median 250 in ~949k components).
+    //  - 16 levels (181 s, 10436 samples): 234 of 3944 repeat slots kept, 0 of
+    //    3791 new slots dropped, 31 kept per second for the 30 fps game; 24
+    //    levels would have removed only 7 more of those 234.
+    static constexpr unsigned kBandLevels = 16;
 
     explicit GpuPictureCompare(unsigned space = 3) : sequence_(space) {}
     ~GpuPictureCompare() { close(); }
