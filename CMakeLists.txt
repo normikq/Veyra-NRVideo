@@ -417,6 +417,8 @@ veyra_add_compute_shader(veyra_shader_color_grade ColorGradePass)
 veyra_add_compute_shader(veyra_shader_color_detail_reduce ColorDetailReduce)
 veyra_add_compute_shader(veyra_shader_color_detail_blur ColorDetailBlur)
 veyra_add_compute_shader(veyra_shader_color_detail_apply ColorDetailApply)
+# Content dedup for hardware-decoded streams (GpuPictureCompare.h).
+veyra_add_compute_shader(veyra_shader_gpu_picture_compare GpuPictureCompare)
 veyra_add_compute_shader(veyra_shader_yuy2_to_linear Yuy2ToLinear)
 veyra_add_compute_shader(veyra_shader_packed_capture PackedCaptureToLinear)
 veyra_add_compute_shader_variant(veyra_shader_y210_input PackedCaptureToLinear Y210ToLinearRgb VEYRA_Y210)
@@ -620,7 +622,7 @@ target_link_libraries(veyra_amd_hip_preflight_tests PRIVATE veyra_pipeline)
 add_executable(veyra_lmxxf_runtime_metadata_tests tests/integration/LmxxfNrRuntimeMetadataTests.cpp)
 target_compile_features(veyra_lmxxf_runtime_metadata_tests PRIVATE cxx_std_20)
 target_link_libraries(veyra_lmxxf_runtime_metadata_tests PRIVATE veyra_pipeline)
-add_dependencies(veyra_pipeline veyra_shader_color_grade veyra_shader_color_detail_reduce veyra_shader_color_detail_blur veyra_shader_color_detail_apply)
+add_dependencies(veyra_pipeline veyra_shader_color_grade veyra_shader_color_detail_reduce veyra_shader_color_detail_blur veyra_shader_color_detail_apply veyra_shader_gpu_picture_compare)
 # Spatial anti-aliasing (#53): FXAA / SMAA / MLAA ported from SAOG0721/Magpie
 # d687997 (sources and notices: THIRD_PARTY_NOTICES.md). Quality tiers of one
 # source are separate .dxil variants.
@@ -740,7 +742,7 @@ endif()
 # EnhanceGraph (the real GPU chain) needs the NGX + NVOF backends; wire it
 # into veyra_pipeline only when both exist so bare contract builds still work.
 if(TARGET veyra_ngx AND TARGET veyra_nvof AND VEYRA_FFMPEG_ROOT)
-  target_sources(veyra_pipeline PRIVATE src/pipeline/EnhanceGraph.cpp src/pipeline/NisScaler.cpp src/pipeline/HudLock.cpp src/pipeline/SubtitleHold.cpp src/pipeline/HudProtect.cpp src/pipeline/NrTemporalPass.cpp src/pipeline/NrHoldPass.cpp src/pipeline/NrReusePass.cpp src/core/SceneCadenceAnalyzer.cpp)
+  target_sources(veyra_pipeline PRIVATE src/pipeline/EnhanceGraph.cpp src/pipeline/GpuPictureCompare.cpp src/pipeline/NisScaler.cpp src/pipeline/HudLock.cpp src/pipeline/SubtitleHold.cpp src/pipeline/HudProtect.cpp src/pipeline/NrTemporalPass.cpp src/pipeline/NrHoldPass.cpp src/pipeline/NrReusePass.cpp src/core/SceneCadenceAnalyzer.cpp)
   target_include_directories(veyra_pipeline PRIVATE ${FFMPEG_INCLUDE_DIRS})
   target_link_libraries(veyra_pipeline PRIVATE veyra_ngx veyra_nvof ${FFMPEG_LIBRARIES})
   add_dependencies(veyra_pipeline

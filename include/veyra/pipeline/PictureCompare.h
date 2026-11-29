@@ -166,4 +166,36 @@ private:
     PictureComponents kind_ = PictureComponents::Bytes;
 };
 
+// Numbering for comparisons counted elsewhere (GpuPictureCompare.h, 2026-11-29):
+// hardware-decoded streams compare the decoded surface with the last new
+// picture on the GPU and hand back only the count of components beyond the
+// band and the largest difference. The same band, tolerance and "the reference
+// is the last NEW picture" rule as PictureReference apply; the caller keeps the
+// reference pictures and adopts the candidate whenever a result is not a repeat.
+class PictureCountSequence {
+public:
+    explicit PictureCountSequence(unsigned space = 0) : space_(uint64_t(space & 0xFF) << 56) {}
+    // The next sample is a new picture (layout change, lost result, reset).
+    void reset() { valid_ = false; }
+    bool referenceValid() const { return valid_; }
+    // over/maxStored: the comparison with the reference, in the stored unit.
+    // Ignored while no reference is valid. components: all compared components.
+    PictureReference::Result observe(uint64_t over, unsigned maxStored, uint64_t components, unsigned band) {
+        PictureReference::Result r;
+        if (valid_) {
+            r.over = over;
+            r.max8 = band ? (maxStored * PictureReference::kBand8 + band / 2) / band : maxStored;
+            if (over <= PictureReference::toleranceFor(components)) { r.id = space_ | id_; r.repeat = true; return r; }
+        }
+        id_ = (id_ + 1) & 0x00FFFFFFFFFFFFFFull;
+        r.id = space_ | id_;
+        valid_ = true;
+        return r;
+    }
+
+private:
+    uint64_t id_ = 0, space_ = 0;
+    bool valid_ = false;
+};
+
 } // namespace veyra::pipeline

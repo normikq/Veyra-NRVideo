@@ -1,5 +1,13 @@
 # 当前工作日志
 
+## 2026-11-29 硬件解码串流的自动去重（GPU 画面比较，未构建）
+
+原因：Moonlight／Remote Play／Xbox 串流走 D3D12VA 或 D3D11VA 时，`captureFramePicture` 对硬件帧返回 false，`ContentDedup::observe` 收到 nullptr 走 `no-picture`，自动去重对这类串流从不删帧。用户本轮批准合同例外：仅在硬件解码串流且内容去重运行时，允许一次有界 CPU 等待读回 8 字节比较结果。
+
+实现：新增 `GpuPictureCompare`（`include/veyra/pipeline/GpuPictureCompare.h`、`src/pipeline/GpuPictureCompare.cpp`、`shaders/GpuPictureCompare.hlsl`）。在独立 compute 队列上紧跟解码 fence，把解码后的 NV12/P010 两个平面与“上一张新画面”逐分量比较，沿用 `PictureCompare.h` 的阈值（8 位 3 级、P010 768）与约百万分之五容差。只读回超阈分量数和最大差值，不读回像素。参考与候选两组纹理轮换。解码面不加显式屏障，依靠 COMMON 隐式提升为只读状态并在完成后衰减，避免与 EnhanceGraph 对整个解码池数组的转换冲突。等待上限 50 ms，超时只让当前样本按原逻辑保留，下一样本重新建立参考。超时样本的 AVFrame 保持引用直到 fence 完成，避免解码池表面被提前回收。源文件只在带 FFmpeg/NGX/NVOF 的 `veyra_pipeline` 条件块中编译，与 EnhanceGraph 相同。计数编号由新的 `PictureCountSequence` 负责，id 空间 3，与采集回调 1 和引擎 CPU 比较 2 互不冲突。`content-dedup` 每秒日志新增 `gpuCompared`／`gpuWaitMaxMs`，逐帧日志新增 `gpuCompare`／`gpuWaitMs`。
+
+验证：本机无 E: 盘（依赖与 Qt 不可用）且无 MSVC，C++ 未编译、单测未运行。仅用 Windows SDK `dxc 10.0.26100.0 -T cs_6_0 -O3` 编译着色器通过（输出在会话临时目录）。新增 `LivePresentationTimingTests` 中 6 项 `PictureCountSequence` 检查，待构建后运行。未在实际串流上验证；HEVC/H.264/AV1 重复画面的编码噪声未测，阈值仍是采集卡 T911 数据，需用逐帧日志实测后再定。
+
 ## 2026-11-28 Veyra 2.2.2 正式构建与发布
 
 合入 Y210／P210 `0103cec1` 和实时翻译下载备用线路 `52481824`。应用与源码标签对应产品提交 `52481824847b6ad20c9872af1fa3575ff8b74141`。复用 2.2.2 构建目录，以 `tmp/codex-release-2.2.2-20261128/build-local.py --ffmpeg-9.0.2` 并发 2 构建 13 个目标，保留正式更新公钥及已审查供应商运行组件。

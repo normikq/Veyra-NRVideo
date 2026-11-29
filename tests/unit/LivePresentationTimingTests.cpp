@@ -701,6 +701,26 @@ int main(){
         PictureReference one{1},two{2};check(bytes(one,base).id!=bytes(two,base).id,"picture numbers of different references never collide");
         check(PictureReference::toleranceFor(3840ull*2160*3/2)==63&&PictureReference::toleranceFor(1920ull*1080*3/2)==15&&PictureReference::toleranceFor(base.size())==0,
             "outlier tolerance: 63 components in 4K NV12, 15 in 1080p, none in a small picture");
+        {
+            // GpuPictureCompare.h: hardware-decoded stream surfaces are compared on the GPU and
+            // numbered from the counts with the band and tolerance of PictureReference.
+            using veyra::pipeline::PictureCountSequence;
+            const uint64_t uhd=3840ull*2160+2ull*1920*1080;
+            PictureCountSequence gpu{3};
+            const auto g0=gpu.observe(999999,255,uhd,PictureReference::kBand8);
+            check(!g0.repeat&&g0.id>>56==3&&gpu.referenceValid(),"GPU counts: the first sample is a new picture in its own id space");
+            const auto g1=gpu.observe(63,4,uhd,PictureReference::kBand8);
+            check(g1.repeat&&g1.id==g0.id&&g1.over==63&&g1.max8==4,"GPU counts: 63 components beyond the band of 4K NV12 still repeat");
+            const auto g2=gpu.observe(64,9,uhd,PictureReference::kBand8);
+            check(!g2.repeat&&g2.id!=g0.id,"GPU counts: 64 components beyond the band make a new picture");
+            const auto g3=gpu.observe(0,768,uhd,PictureReference::bandFor(10,6));
+            check(g3.repeat&&g3.id==g2.id&&g3.max8==3,"GPU counts: P010 differences are reported on the 8-bit scale");
+            gpu.reset();
+            const auto g4=gpu.observe(0,0,uhd,PictureReference::kBand8);
+            check(!g4.repeat&&g4.id!=g2.id,"GPU counts: after a reset (layout change, missed wait) the next sample is new");
+            PictureReference cpu{2};check(bytes(cpu,base).id!=PictureCountSequence{3}.observe(0,0,base.size(),PictureReference::kBand8).id,
+                "GPU and CPU picture numbers never collide");
+        }
         // 4K NV12 (T911, 2026-11-02): a repeat now and then has one component 4 levels off.
         std::vector<uint8_t> luma(3840*2160),chroma(3840*1080);
         for(size_t i=0;i<luma.size();++i)luma[i]=uint8_t(40+(i*7919+i/3840*31)%160);

@@ -1,0 +1,93 @@
+#pragma once
+// Content dedup for hardware-decoded streams (2026-11-29).
+//
+// ContentDedup needs a picture number per sample. CPU frames get it from
+// PictureReference (captureFramePicture, CaptureUploadFrame.h); a D3D12VA or
+// D3D11VA surface has no CPU picture, so Moonlight / Remote Play / Xbox streams
+// decoded on the GPU kept every sample ("no-picture") and Automatic removal
+// never removed anything on them.
+//
+// This compares the decoded NV12/P010 surface with the last new picture on the
+// GPU (GpuPictureCompare.hlsl) under the band and tolerance of PictureCompare.h
+// and reads back two 32-bit counters. The decision is needed before the sample
+// reaches the graph, so the CPU waits for that 8-byte result: an explicitly
+// approved exception (user, 2026-11-29) to "no new readback / CPU fence wait",
+// bounded by kWaitMs and taken only while content dedup runs on a hardware-
+// decoded stream. The work goes to a private compute queue right behind the
+// decoder fence, so the wait covers the decoder and this pass, not NR/SR/FG.
+// No pixels leave the GPU; the reference pair lives in two textures.
+//
+// Unverified on hardware at the time of writing: the HEVC/H.264/AV1 noise of
+// repeated stream pictures was never measured against the capture-card band
+// (PictureCompare.h numbers come from the MCS T911). The verbose
+// content-dedup-frame log reports over/maxDiff per sample for that measurement.
+#include <windows.h>
+#include <d3d12.h>
+#include <wrl/client.h>
+
+#include <array>
+#include <cstdint>
+
+#include "veyra/pipeline/GpuPassUtils.h"
+#include "veyra/pipeline/PictureCompare.h"
+
+struct AVFrame;
+
+namespace veyra::pipeline {
+
+struct HardwareSurfaceInput;
+
+class GpuPictureCompare {
+public:
+    // Upper bound of one CPU wait. A miss loses only this sample's number: it
+    // is kept and the next sample starts a new reference.
+    static constexpr DWORD kWaitMs = 50;
+
+    explicit GpuPictureCompare(unsigned space = 3) : sequence_(space) {}
+    ~GpuPictureCompare() { close(); }
+    GpuPictureCompare(const GpuPictureCompare&) = delete;
+    GpuPictureCompare& operator=(const GpuPictureCompare&) = delete;
+
+    // frame: AV_PIX_FMT_D3D12 (surface inside the AVFrame) or AV_PIX_FMT_D3D11
+    // (surface in `hardwareSurface`, as EnhanceGraph::process). False: no
+    // picture number for this sample (other formats, failure, a late result);
+    // the caller keeps the sample as before.
+    bool observe(ID3D12Device* device, const AVFrame* frame, const HardwareSurfaceInput* hardwareSurface,
+                 PictureReference::Result& out);
+    // The next sample is a new picture.
+    void reset() { sequence_.reset(); }
+    // Releases every GPU object after the last submission completed (bounded).
+    void close();
+
+    double lastWaitMs() const { return lastWaitMs_; }
+    bool disabled() const { return disabled_; }
+
+private:
+    bool prepare(ID3D12Device* device, DXGI_FORMAT format, unsigned width, unsigned height);
+    bool createDevice(ID3D12Device* device);
+    bool setupDevice(ID3D12Device* device);
+    bool idle();
+
+    ComPtr<ID3D12Device> device_;
+    ComPtr<ID3D12CommandQueue> queue_;
+    ComPtr<ID3D12CommandAllocator> allocator_;
+    ComPtr<ID3D12GraphicsCommandList> list_;
+    ComPtr<ID3D12Fence> fence_;
+    HANDLE event_ = nullptr;
+    uint64_t submitted_ = 0;
+    ComputePass pass_;
+    DescriptorStager stager_;
+    StateTracker states_;
+    // Reference and candidate swap roles: textures[reference_] hold the last new picture.
+    std::array<ComPtr<ID3D12Resource>, 2> luma_, chroma_;
+    ComPtr<ID3D12Resource> counters_, zeros_, readback_;
+    unsigned reference_ = 0;
+    DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
+    unsigned width_ = 0, height_ = 0;
+    PictureCountSequence sequence_;
+    AVFrame* inFlight_ = nullptr; // a timed-out sample whose surface the queue may still read
+    double lastWaitMs_ = 0;
+    bool disabled_ = false, loggedFormat_ = false;
+};
+
+} // namespace veyra::pipeline
