@@ -22,6 +22,9 @@ namespace {
 constexpr UINT kSetSlots = 7;
 constexpr UINT kCounterBytes = 8;
 
+// Screen / window capture delivers one 8-bit SDR plane (GpuPictureCompareRgb.hlsl).
+bool rgbFormat(DXGI_FORMAT format) { return format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM; }
+
 struct Surface {
     ID3D12Resource* texture = nullptr;
     UINT slice = 0;
@@ -94,6 +97,7 @@ void GpuPictureCompare::close() {
     states_ = {};
     stager_ = {};
     pass_ = {};
+    rgbPass_ = {};
     list_.Reset(); allocator_.Reset(); fence_.Reset(); queue_.Reset(); device_.Reset();
     if (event_) { CloseHandle(event_); event_ = nullptr; }
     submitted_ = 0;
@@ -120,7 +124,9 @@ bool GpuPictureCompare::setupDevice(ID3D12Device* device) {
     if (FAILED(hr)) { veyra::log::error("gpu-dedup", std::format("queue setup hr=0x{:X}", unsigned(hr))); return false; }
     queue_->SetName(L"Veyra content dedup compare");
     std::vector<uint8_t> cs;
+    std::vector<uint8_t> rgb;
     if (!pass_.loadShader("GpuPictureCompare.dxil", cs) || !pass_.create(device, cs, 2 * kSetSlots, 4, 3, 8) ||
+        !rgbPass_.loadShader("GpuPictureCompareRgb.dxil", rgb) || !rgbPass_.create(device, rgb, 2 * kSetSlots, 4, 3, 8) ||
         !stager_.initialize(device, 8)) {
         veyra::log::error("gpu-dedup", "compare pass setup failed");
         return false;
@@ -140,6 +146,7 @@ bool GpuPictureCompare::setupDevice(ID3D12Device* device) {
         uav.Buffer.NumElements = 256 / 4;
         uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
         device->CreateUnorderedAccessView(counters_.Get(), nullptr, &uav, cpuHandleOf(pass_, set * kSetSlots + 6));
+        device->CreateUnorderedAccessView(counters_.Get(), nullptr, &uav, cpuHandleOf(rgbPass_, set * kSetSlots + 6));
     }
     return true;
 }
@@ -148,6 +155,31 @@ bool GpuPictureCompare::prepare(ID3D12Device* device, DXGI_FORMAT format, unsign
     if (device != device_.Get() && !createDevice(device)) { disabled_ = true; return false; }
     if (format == format_ && width == width_ && height == height_) return true;
     if (!idle()) return false;
+    if (rgbFormat(format)) {
+        // One RGBA8 reference pair; the source channel order (BGRA or RGBA) is
+        // the same on both sides of every comparison, so it never matters.
+        constexpr DXGI_FORMAT kRgb = DXGI_FORMAT_R8G8B8A8_UNORM;
+        for (UINT i = 0; i < 2; ++i) {
+            chroma_[i].Reset();
+            luma_[i] = makeTexture(device, width, height, kRgb, true);
+            if (!luma_[i]) { format_ = DXGI_FORMAT_UNKNOWN; disabled_ = true; return false; }
+            states_.set(luma_[i].Get(), D3D12_RESOURCE_STATE_COMMON);
+        }
+        for (UINT set = 0; set < 2; ++set) {
+            const UINT base = set * kSetSlots;
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Texture2D.MipLevels = 1;
+            srv.Format = kRgb;
+            stager_.stageSrv(luma_[set].Get(), &srv, rgbPass_.heap.Get(), base + 2);
+            makeUav(device, luma_[1 - set].Get(), kRgb, cpuHandleOf(rgbPass_, base + 4));
+        }
+        format_ = format; width_ = width; height_ = height; reference_ = 0;
+        sequence_.reset();
+        veyra::log::info("gpu-dedup", std::format("capture-surface picture compare {}x{} RGB8 (SDR)", width, height));
+        return true;
+    }
     const bool deep = format == DXGI_FORMAT_P010;
     const DXGI_FORMAT lumaFormat = deep ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
     const DXGI_FORMAT chromaFormat = deep ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
@@ -188,8 +220,10 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     Surface surface;
     if (!surfaceOf(frame, hardwareSurface, surface)) return false;
     const auto desc = surface.texture->GetDesc();
-    if (desc.Format != DXGI_FORMAT_NV12 && desc.Format != DXGI_FORMAT_P010) {
-        if (!loggedFormat_) veyra::log::info("gpu-dedup", std::format("surface format {} is not NV12/P010; samples are kept", unsigned(desc.Format)));
+    const bool rgb = rgbFormat(desc.Format);
+    if (desc.Format != DXGI_FORMAT_NV12 && desc.Format != DXGI_FORMAT_P010 && !rgb) {
+        // HDR capture (scRGB FP16) has no measured band yet: kept as before.
+        if (!loggedFormat_) veyra::log::info("gpu-dedup", std::format("surface format {} is not NV12/P010/RGB8; samples are kept", unsigned(desc.Format)));
         loggedFormat_ = true;
         return false;
     }
@@ -206,15 +240,21 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
         return false;
     }
     const bool deep = desc.Format == DXGI_FORMAT_P010;
+    const ComputePass& pass = rgb ? rgbPass_ : pass_;
     const UINT base = reference_ * kSetSlots;
     D3D12_SHADER_RESOURCE_VIEW_DESC srv;
-    planeSrv(desc, surface.slice, 0, deep ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM, srv);
-    stager_.stageSrv(surface.texture, &srv, pass_.heap.Get(), base + 0);
-    planeSrv(desc, surface.slice, 1, deep ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM, srv);
-    stager_.stageSrv(surface.texture, &srv, pass_.heap.Get(), base + 1);
+    if (rgb) {
+        planeSrv(desc, surface.slice, 0, desc.Format, srv);
+        stager_.stageSrv(surface.texture, &srv, pass.heap.Get(), base + 0);
+    } else {
+        planeSrv(desc, surface.slice, 0, deep ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM, srv);
+        stager_.stageSrv(surface.texture, &srv, pass.heap.Get(), base + 0);
+        planeSrv(desc, surface.slice, 1, deep ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM, srv);
+        stager_.stageSrv(surface.texture, &srv, pass.heap.Get(), base + 1);
+    }
 
-    // The decoder surface rests in COMMON between users (EnhanceGraph returns
-    // it there). It gets no explicit barrier here: a decoder pool is one array
+    // The decoder / capture surface rests in COMMON between users (EnhanceGraph
+    // returns it there). It gets no explicit barrier here: a decoder pool is one array
     // texture whose every subresource EnhanceGraph transitions on its own queue
     // while it may still read an earlier slice. Implicit promotion COMMON ->
     // NON_PIXEL_SHADER_RESOURCE (allowed for any texture) is a read state that
@@ -226,17 +266,17 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     states_.transition(list, counters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const unsigned candidate = 1 - reference_;
     states_.transition(list, luma_[reference_].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    states_.transition(list, chroma_[reference_].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (!rgb) states_.transition(list, chroma_[reference_].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     states_.transition(list, luma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    states_.transition(list, chroma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!rgb) states_.transition(list, chroma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     const unsigned band = deep ? PictureReference::bandFor(10, 6) : PictureReference::kBand8;
     const unsigned chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
-    for (unsigned plane = 0; plane < 2; ++plane) {
+    for (unsigned plane = 0; plane < (rgb ? 1u : 2u); ++plane) {
         const float constants[8] = {std::bit_cast<float>(width), std::bit_cast<float>(height),
             std::bit_cast<float>(chromaWidth), std::bit_cast<float>(chromaHeight),
             deep ? 65535.0f : 255.0f, std::bit_cast<float>(band), std::bit_cast<float>(plane), 0.0f};
-        pass_.bind(list, constants, gpuHandleOf(pass_, base).ptr, gpuHandleOf(pass_, base + 4).ptr);
+        pass.bind(list, constants, gpuHandleOf(pass, base).ptr, gpuHandleOf(pass, base + 4).ptr);
         list->Dispatch(((plane ? chromaWidth : width) + 15) / 16, ((plane ? chromaHeight : height) + 15) / 16, 1);
     }
     states_.uavBarrier(list, counters_.Get());
@@ -280,7 +320,7 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     const D3D12_RANGE noWrite{0, 0};
     readback_->Unmap(0, &noWrite);
 
-    const uint64_t components = uint64_t(width) * height + 2ull * chromaWidth * chromaHeight;
+    const uint64_t components = rgb ? 3ull * width * height : uint64_t(width) * height + 2ull * chromaWidth * chromaHeight;
     out = sequence_.observe(counts[0], counts[1], components, band);
     // A new picture: the candidate just written becomes the reference.
     if (!out.repeat) reference_ = candidate;

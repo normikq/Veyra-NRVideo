@@ -1591,7 +1591,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
             const auto dedupContent=[](ContentRate content){return content!=ContentRate::Transport&&!isCaptureHalfRate(content);};
             // CPU frames are compared here; capture-card frames arrive numbered by the callback.
             pipeline::PictureReference enginePictures{2};
-            // Hardware-decoded streams have no CPU picture: their surface is compared on the GPU
+            // Hardware-decoded streams and screen / window capture have no CPU picture: their surface is compared on the GPU
             // (GpuPictureCompare.h; approved bounded wait, only while dedup runs on such a stream).
             pipeline::GpuPictureCompare streamPictures{3};double dedupGpuWaitMaxMs=0;uint64_t dedupGpuCompared=0;
             unsigned dedupRepeatMax8=0;uint64_t dedupRepeatMaxOver=0,dedupNewMinOver=UINT64_MAX;
@@ -3276,7 +3276,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     pipeline::PictureReference::Result picture;
                     const auto compareStart=Clock::now();
                     bool pictured=pipeline::captureFramePicture(frame,enginePictures,gd.packedInput==6||gd.packedInput==7,picture);
-                    const bool gpuPictured=!pictured&&isStream&&frame&&(frame->format==AV_PIX_FMT_D3D12||frame->format==AV_PIX_FMT_D3D11)&&
+                    const bool gpuPictured=!pictured&&(isStream||isScreen)&&frame&&(frame->format==AV_PIX_FMT_D3D12||frame->format==AV_PIX_FMT_D3D11)&&
                         streamPictures.observe(ctx.device(),frame,&pkt.hardwareSurface,picture);
                     if(gpuPictured){pictured=true;++dedupGpuCompared;dedupGpuWaitMaxMs=std::max(dedupGpuWaitMaxMs,streamPictures.lastWaitMs());}
                     if(pictured&&picture.repeat){dedupRepeatMax8=std::max(dedupRepeatMax8,picture.max8);dedupRepeatMaxOver=std::max(dedupRepeatMaxOver,picture.over);}

@@ -17,6 +17,11 @@
 // decoder fence, so the wait covers the decoder and this pass, not NR/SR/FG.
 // No pixels leave the GPU; the reference pair lives in two textures.
 //
+// Screen / window capture (2026-11-29, user-approved extension of the same
+// exception) delivers an 8-bit SDR BGRA surface that never had a CPU picture
+// either; it is compared per colour component (alpha ignored) with the same
+// 3-level band. HDR capture (scRGB FP16) keeps every sample until a band is measured.
+//
 // Unverified on hardware at the time of writing: the HEVC/H.264/AV1 noise of
 // repeated stream pictures was never measured against the capture-card band
 // (PictureCompare.h numbers come from the MCS T911). The verbose
@@ -49,7 +54,8 @@ public:
     GpuPictureCompare& operator=(const GpuPictureCompare&) = delete;
 
     // frame: AV_PIX_FMT_D3D12 (surface inside the AVFrame) or AV_PIX_FMT_D3D11
-    // (surface in `hardwareSurface`, as EnhanceGraph::process). False: no
+    // (surface in `hardwareSurface`, as EnhanceGraph::process): NV12/P010 from a
+    // hardware decoder, or the BGRA8/RGBA8 surface of screen / window capture. False: no
     // picture number for this sample (other formats, failure, a late result);
     // the caller keeps the sample as before.
     bool observe(ID3D12Device* device, const AVFrame* frame, const HardwareSurfaceInput* hardwareSurface,
@@ -75,7 +81,7 @@ private:
     ComPtr<ID3D12Fence> fence_;
     HANDLE event_ = nullptr;
     uint64_t submitted_ = 0;
-    ComputePass pass_;
+    ComputePass pass_, rgbPass_; // NV12/P010 planes; 8-bit SDR capture (BGRA8/RGBA8)
     DescriptorStager stager_;
     StateTracker states_;
     // Reference and candidate swap roles: textures[reference_] hold the last new picture.

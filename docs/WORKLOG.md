@@ -6,6 +6,10 @@
 
 实现：新增 `GpuPictureCompare`（`include/veyra/pipeline/GpuPictureCompare.h`、`src/pipeline/GpuPictureCompare.cpp`、`shaders/GpuPictureCompare.hlsl`）。在独立 compute 队列上紧跟解码 fence，把解码后的 NV12/P010 两个平面与“上一张新画面”逐分量比较，沿用 `PictureCompare.h` 的阈值（8 位 3 级、P010 768）与约百万分之五容差。只读回超阈分量数和最大差值，不读回像素。参考与候选两组纹理轮换。解码面不加显式屏障，依靠 COMMON 隐式提升为只读状态并在完成后衰减，避免与 EnhanceGraph 对整个解码池数组的转换冲突。等待上限 50 ms，超时只让当前样本按原逻辑保留，下一样本重新建立参考。超时样本的 AVFrame 保持引用直到 fence 完成，避免解码池表面被提前回收。源文件只在带 FFmpeg/NGX/NVOF 的 `veyra_pipeline` 条件块中编译，与 EnhanceGraph 相同。计数编号由新的 `PictureCountSequence` 负责，id 空间 3，与采集回调 1 和引擎 CPU 比较 2 互不冲突。`content-dedup` 每秒日志新增 `gpuCompared`／`gpuWaitMaxMs`，逐帧日志新增 `gpuCompare`／`gpuWaitMs`。
 
+同日扩展：用户实测时以“屏幕”源采集 Moonlight 窗口，该路径为 D3D11 BGRA8 表面，原先同样恒为 `no-picture`（2.2.2 亦然）。经用户批准，新增 `GpuPictureCompareRgb.hlsl`，对 8 位 SDR 采集表面按 RGB 分量（忽略 alpha）以同样 3 级阈值比较；HDR 采集（scRGB FP16）未测阈值，仍全部保留。
+
+CI：在 fork `normikq/Veyra-NRVideo` 分支 `claude/gpu-stream-dedup` 运行 windows-build，编译与 `veyra_live_timing_tests`（580 PASS／0 FAIL，含 6 项 GPU 计数检查）通过。CI 另补：windeployqt 加 `--no-system-dxc-compiler`（main 上打包同样失败）、从 NVIDIA 官方 cuda_cudart 12.8.90 取 `cuda.h` 以编译 VFG、按 dependency-lock 启用内置 Moonlight，并由 vcpkg 提供 Opus/OpenSSL（原 CI 包缺 `libcrypto-3-x64.dll`）。
+
 验证：本机无 E: 盘（依赖与 Qt 不可用）且无 MSVC，C++ 未编译、单测未运行。仅用 Windows SDK `dxc 10.0.26100.0 -T cs_6_0 -O3` 编译着色器通过（输出在会话临时目录）。新增 `LivePresentationTimingTests` 中 6 项 `PictureCountSequence` 检查，待构建后运行。未在实际串流上验证；HEVC/H.264/AV1 重复画面的编码噪声未测，阈值仍是采集卡 T911 数据，需用逐帧日志实测后再定。
 
 ## 2026-11-28 Veyra 2.2.2 正式构建与发布
