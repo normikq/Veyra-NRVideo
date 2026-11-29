@@ -169,8 +169,9 @@ private:
 // Numbering for comparisons counted elsewhere (GpuPictureCompare.h, 2026-11-29):
 // hardware-decoded streams compare the decoded surface with the last new
 // picture on the GPU and hand back only the count of components beyond the
-// band and the largest difference. The same band, tolerance and "the reference
-// is the last NEW picture" rule as PictureReference apply; the caller keeps the
+// band and the largest difference. The same tolerance and "the reference
+// is the last NEW picture" rule as PictureReference apply (the band is the
+// caller's: GpuPictureCompare uses a wider one for encoded pictures); the caller keeps the
 // reference pictures and adopts the candidate whenever a result is not a repeat.
 class PictureCountSequence {
 public:
@@ -180,11 +181,13 @@ public:
     bool referenceValid() const { return valid_; }
     // over/maxStored: the comparison with the reference, in the stored unit.
     // Ignored while no reference is valid. components: all compared components.
-    PictureReference::Result observe(uint64_t over, unsigned maxStored, uint64_t components, unsigned band) {
+    // storedPerLevel: stored units per 8-bit level (1 for 8-bit, 256 for P010),
+    // only to report max8 on the 8-bit scale.
+    PictureReference::Result observe(uint64_t over, unsigned maxStored, uint64_t components, unsigned storedPerLevel) {
         PictureReference::Result r;
         if (valid_) {
             r.over = over;
-            r.max8 = band ? (maxStored * PictureReference::kBand8 + band / 2) / band : maxStored;
+            r.max8 = storedPerLevel > 1 ? (maxStored + storedPerLevel / 2) / storedPerLevel : maxStored;
             if (over <= PictureReference::toleranceFor(components)) { r.id = space_ | id_; r.repeat = true; return r; }
         }
         id_ = (id_ + 1) & 0x00FFFFFFFFFFFFFFull;

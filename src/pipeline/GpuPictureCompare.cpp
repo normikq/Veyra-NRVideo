@@ -270,7 +270,9 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     states_.transition(list, luma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (!rgb) states_.transition(list, chroma_[candidate].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-    const unsigned band = deep ? PictureReference::bandFor(10, 6) : PictureReference::kBand8;
+    // kBandLevels on the 8-bit scale; P010 stores 10 bits << 6 (8 levels -> 2048).
+    const unsigned band = deep ? ((kBandLevels * 1023u + 127u) / 255u) << 6 : kBandLevels;
+    const unsigned storedPerLevel = deep ? 256u : 1u;
     const unsigned chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
     for (unsigned plane = 0; plane < (rgb ? 1u : 2u); ++plane) {
         const float constants[8] = {std::bit_cast<float>(width), std::bit_cast<float>(height),
@@ -321,7 +323,7 @@ bool GpuPictureCompare::observe(ID3D12Device* device, const AVFrame* frame, cons
     readback_->Unmap(0, &noWrite);
 
     const uint64_t components = rgb ? 3ull * width * height : uint64_t(width) * height + 2ull * chromaWidth * chromaHeight;
-    out = sequence_.observe(counts[0], counts[1], components, band);
+    out = sequence_.observe(counts[0], counts[1], components, storedPerLevel);
     // A new picture: the candidate just written becomes the reference.
     if (!out.repeat) reference_ = candidate;
     return true;

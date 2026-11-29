@@ -8,6 +8,8 @@
 
 同日扩展：用户实测时以“屏幕”源采集 Moonlight 窗口，该路径为 D3D11 BGRA8 表面，原先同样恒为 `no-picture`（2.2.2 亦然）。经用户批准，新增 `GpuPictureCompareRgb.hlsl`，对 8 位 SDR 采集表面按 RGB 分量（忽略 alpha）以同样 3 级阈值比较；HDR 采集（scRGB FP16）未测阈值，仍全部保留。
 
+首次实测（窗口采集 Moonlight，2560×1440，约 2600 个样本）：GPU 比较已生效（`blind=0`，`gpuCompared`≈50/s，等待≤0.38 ms），但重复帧之间有 500–2000 个分量偏差 4–7 级（maxDiff 5/6/7/8 分别 649/805/310/67 个样本），3 级阈值下全部判为新画面。GPU 路径（串流与屏幕采集）阈值改为 8 级（`GpuPictureCompare::kBandLevels`，P010 为 2048），采集卡 CPU 路径仍为 3 级；需再测真实游戏画面确认不误删。
+
 CI：在 fork `normikq/Veyra-NRVideo` 分支 `claude/gpu-stream-dedup` 运行 windows-build，编译与 `veyra_live_timing_tests`（580 PASS／0 FAIL，含 6 项 GPU 计数检查）通过。CI 另补：windeployqt 加 `--no-system-dxc-compiler`（main 上打包同样失败）、从 NVIDIA 官方 cuda_cudart 12.8.90 取 `cuda.h` 以编译 VFG、按 dependency-lock 启用内置 Moonlight，并由 vcpkg 提供 Opus/OpenSSL（原 CI 包缺 `libcrypto-3-x64.dll`）。
 
 验证：本机无 E: 盘（依赖与 Qt 不可用）且无 MSVC，C++ 未编译、单测未运行。仅用 Windows SDK `dxc 10.0.26100.0 -T cs_6_0 -O3` 编译着色器通过（输出在会话临时目录）。新增 `LivePresentationTimingTests` 中 6 项 `PictureCountSequence` 检查，待构建后运行。未在实际串流上验证；HEVC/H.264/AV1 重复画面的编码噪声未测，阈值仍是采集卡 T911 数据，需用逐帧日志实测后再定。

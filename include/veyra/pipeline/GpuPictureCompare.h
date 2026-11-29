@@ -47,6 +47,13 @@ public:
     // Upper bound of one CPU wait. A miss loses only this sample's number: it
     // is kept and the next sample starts a new reference.
     static constexpr DWORD kWaitMs = 50;
+    // Band in 8-bit levels. The capture-card band (PictureCompare.h, 3 levels)
+    // is too narrow for encoded pictures: a near-still PS5 stream captured from
+    // the Moonlight window (2026-11-29, 2560x1440, 2600 samples) had 500-2000
+    // components 4-7 levels off between repeats (maxDiff 5: 649, 6: 805, 7: 310,
+    // 8: 67 samples), so every sample became a new picture. Changed elements
+    // (cursor, HUD) differ by 214-255 levels and stay new pictures.
+    static constexpr unsigned kBandLevels = 8;
 
     explicit GpuPictureCompare(unsigned space = 3) : sequence_(space) {}
     ~GpuPictureCompare() { close(); }

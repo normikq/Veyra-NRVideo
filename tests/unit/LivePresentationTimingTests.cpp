@@ -707,18 +707,19 @@ int main(){
             using veyra::pipeline::PictureCountSequence;
             const uint64_t uhd=3840ull*2160+2ull*1920*1080;
             PictureCountSequence gpu{3};
-            const auto g0=gpu.observe(999999,255,uhd,PictureReference::kBand8);
+            const auto g0=gpu.observe(999999,255,uhd,1);
             check(!g0.repeat&&g0.id>>56==3&&gpu.referenceValid(),"GPU counts: the first sample is a new picture in its own id space");
-            const auto g1=gpu.observe(63,4,uhd,PictureReference::kBand8);
+            const auto g1=gpu.observe(63,4,uhd,1);
             check(g1.repeat&&g1.id==g0.id&&g1.over==63&&g1.max8==4,"GPU counts: 63 components beyond the band of 4K NV12 still repeat");
-            const auto g2=gpu.observe(64,9,uhd,PictureReference::kBand8);
+            const auto g2=gpu.observe(64,9,uhd,1);
             check(!g2.repeat&&g2.id!=g0.id,"GPU counts: 64 components beyond the band make a new picture");
-            const auto g3=gpu.observe(0,768,uhd,PictureReference::bandFor(10,6));
+            const auto g3=gpu.observe(0,768,uhd,256);
             check(g3.repeat&&g3.id==g2.id&&g3.max8==3,"GPU counts: P010 differences are reported on the 8-bit scale");
+            check(veyra::pipeline::PictureReference::kBand8==3,"GPU counts: the capture-card band stays 3 levels (the stream band lives in GpuPictureCompare)");
             gpu.reset();
-            const auto g4=gpu.observe(0,0,uhd,PictureReference::kBand8);
+            const auto g4=gpu.observe(0,0,uhd,1);
             check(!g4.repeat&&g4.id!=g2.id,"GPU counts: after a reset (layout change, missed wait) the next sample is new");
-            PictureReference cpu{2};check(bytes(cpu,base).id!=PictureCountSequence{3}.observe(0,0,base.size(),PictureReference::kBand8).id,
+            PictureReference cpu{2};check(bytes(cpu,base).id!=PictureCountSequence{3}.observe(0,0,base.size(),1).id,
                 "GPU and CPU picture numbers never collide");
         }
         // 4K NV12 (T911, 2026-11-02): a repeat now and then has one component 4 levels off.
