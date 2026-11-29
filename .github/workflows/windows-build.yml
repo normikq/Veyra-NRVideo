@@ -154,6 +154,20 @@ jobs:
           $shaders = ninja -C C:\b -t targets all | ForEach-Object { ($_ -split ':')[0] } | Where-Object { $_ -match '^veyra_shader_' } | Sort-Object -Unique
           if ($shaders) { cmake --build C:\b --parallel --target @shaders }
 
+      - name: Build and run live timing / content dedup unit tests
+        run: |
+          cmake --build C: --parallel --target veyra_live_timing_tests
+          $exe = Get-ChildItem C: -Recurse -Filter veyra_live_timing_tests.exe | Select-Object -First 1
+          if (-not $exe) { throw 'veyra_live_timing_tests.exe not found' }
+          # Print every PASS/FAIL line before judging the exit code.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $output = & $exe.FullName
+          $output | Out-Host
+          $failed = @($output | Where-Object { $_ -like 'FAIL *' })
+          if ($failed.Count -gt 0 -or $LASTEXITCODE -ne 0) { throw "live timing tests failed: $($failed.Count) FAIL lines, exit $LASTEXITCODE" }
+          $gpu = @($output | Where-Object { $_ -like 'PASS GPU*' })
+          "GPU dedup checks passed: $($gpu.Count)"
+
       - name: Stage portable package
         run: |
           $name = "Veyra-$($env:GITHUB_SHA.Substring(0, 10))-win64-ci-no-gpu-runtimes"
