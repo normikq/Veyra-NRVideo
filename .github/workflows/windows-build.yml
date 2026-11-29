@@ -124,7 +124,8 @@ jobs:
           # --classic: vcpkg.json in the repo root would otherwise force manifest mode.
           C:\v\vcpkg.exe install --classic --overlay-ports=C:\vcpkg-overlay --clean-after-build `
             'ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale,dav1d,zlib]:x64-windows' `
-            'libass:x64-windows-static'
+            'libass:x64-windows-static' `
+            'opus:x64-windows' 'openssl:x64-windows'
           $list = C:\v\vcpkg.exe list --classic
           $list | Set-Content -Encoding utf8 C:\vcpkg-list.txt
           $list | Write-Host
@@ -151,6 +152,15 @@ jobs:
           if (-not $header) { throw 'cuda.h not found in the cuda_cudart archive' }
           "CUDA_DRIVER_INCLUDE=$($header.DirectoryName.Replace('\', '/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Stage pinned moonlight-common-c for the built-in Moonlight client
+        run: |
+          # Exact commits from scripts/moonlight/dependency-lock.json; CMake re-verifies them.
+          $lock = (Get-Content scripts/moonlight/dependency-lock.json -Raw | ConvertFrom-Json).moonlight_common_c
+          git clone --quiet --no-checkout $lock.repository C:\mlc
+          git -C C:\mlc checkout --quiet $lock.commit
+          git -C C:\mlc submodule update --init --recursive --quiet
+          python scripts/moonlight/verify-moonlight-stage.py --source C:\mlc --lock scripts/moonlight/dependency-lock.json
+
       - name: Configure (preset x64-release)
         run: |
           cmake --preset x64-release -B C:\b `
@@ -161,6 +171,9 @@ jobs:
             -DVEYRA_LIBASS_ROOT=C:/v/installed/x64-windows-static `
             -DVEYRA_LIBDOVI_ROOT=C:/dovi `
             "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$env:CUDA_DRIVER_INCLUDE" `
+            -DVEYRA_ENABLE_MOONLIGHT=ON -DVEYRA_MOONLIGHT_SOURCE_DIR=C:/mlc `
+            -DOpus_DIR=C:/v/installed/x64-windows/share/opus `
+            -DOPENSSL_ROOT_DIR=C:/v/installed/x64-windows `
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
 
       - name: Build veyra_qml_ui, virtual camera and shaders
