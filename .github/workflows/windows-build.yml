@@ -137,6 +137,20 @@ jobs:
           path: C:\vcache
           key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ env.OVERLAY_HASH }}-v1
 
+      - name: Stage CUDA driver API headers for native VFG (compile only, not packaged)
+        run: |
+          # Official NVIDIA redistributable, pinned to the CUDA 12.8 runtime that VFG ships with.
+          $url = 'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.8.90-archive.zip'
+          $sha = '4a39058fd8519444a81cfc7ae055d136f48d1a31ffa41ae255b35b2edd61e13b'
+          $zip = Join-Path $env:RUNNER_TEMP 'cuda_cudart.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $sha) { throw "cuda_cudart archive hash mismatch: $actual" }
+          Expand-Archive $zip -DestinationPath C:\cuda-redist -Force
+          $header = Get-ChildItem C:\cuda-redist -Recurse -Filter cuda.h | Select-Object -First 1
+          if (-not $header) { throw 'cuda.h not found in the cuda_cudart archive' }
+          "CUDA_DRIVER_INCLUDE=$($header.DirectoryName.Replace('\', '/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Configure (preset x64-release)
         run: |
           cmake --preset x64-release -B C:\b `
@@ -146,6 +160,7 @@ jobs:
             -DVEYRA_FFMPEG_ROOT=C:/v/installed/x64-windows `
             -DVEYRA_LIBASS_ROOT=C:/v/installed/x64-windows-static `
             -DVEYRA_LIBDOVI_ROOT=C:/dovi `
+            "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$env:CUDA_DRIVER_INCLUDE" `
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
 
       - name: Build veyra_qml_ui, virtual camera and shaders
