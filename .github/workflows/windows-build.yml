@@ -191,7 +191,7 @@ jobs:
           $savedPath = $env:PATH
           try {
             $env:PATH = "$env:QT_ROOT_DIR\bin;$env:SystemRoot\System32;$env:SystemRoot"
-            & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --qmldir qml --no-translations `
+            & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --qmldir qml --no-translations --no-system-dxc-compiler `
               --skip-plugin-types qmltooling,generic "$stage\veyra_qml_ui.exe"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
           } finally {
