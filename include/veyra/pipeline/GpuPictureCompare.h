@@ -17,6 +17,10 @@
 // decoder fence, so the wait covers the decoder and this pass, not NR/SR/FG.
 // No pixels leave the GPU; the reference pair lives in two textures.
 //
+// The 60->30 selector (CaptureHalfRate.h) uses the same numbers on these
+// sources (2026-11-29): it compares every sample, kept or not, so it takes the
+// first copy of each new picture instead of whatever sample the grid lands on.
+//
 // Screen / window capture (2026-11-29, user-approved extension of the same
 // exception) delivers an 8-bit SDR BGRA surface that never had a CPU picture
 // either; it is compared per colour component (alpha ignored) with the same

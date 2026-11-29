@@ -3329,19 +3329,33 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     pipeline::PictureReference::Result replayPicture;
                     if(options.captureReplayForTest&&!picture&&pipeline::captureFramePicture(frame,enginePictures,false,replayPicture))
                         picture=&replayPicture.id;
+                    // Streams and window capture have no callback picture: number every
+                    // sample on the GPU (GpuPictureCompare.h) so the selector takes the
+                    // first copy of each new picture and skips repeats instead of keeping
+                    // whatever sample the time grid lands on. Every sample is compared,
+                    // kept or not, so the reference stays the last new picture.
+                    pipeline::PictureReference::Result gpuHalfPicture;
+                    bool gpuHalfPictured=false;
+                    if(!picture&&(isStream||isScreen)&&frame&&(frame->format==AV_PIX_FMT_D3D12||frame->format==AV_PIX_FMT_D3D11)&&
+                       streamPictures.observe(ctx.device(),frame,&pkt.hardwareSurface,gpuHalfPicture)){
+                        picture=&gpuHalfPicture.id;gpuHalfPictured=true;
+                        ++dedupGpuCompared;dedupGpuWaitMaxMs=std::max(dedupGpuWaitMaxMs,streamPictures.lastWaitMs());
+                    }
                     const auto shifts=captureSampler.shifts();
                     const bool keep=pkt.pts.isUnknown()||captureSampler.accept(pkt.pts.to100ns(),interval,false,picture,pkt.sequence);
                     if(veyra::log::verboseFrameLogs())
-                        veyra::log::info("capture-rate-sample",std::format("mode={} source={} pts100ns={} keep={} pictureValid={} picture={}",
-                            halfRateMode,pkt.sequence,pkt.pts.isUnknown()?0:pkt.pts.to100ns(),keep,picture!=nullptr,picture?*picture:0));
+                        veyra::log::info("capture-rate-sample",std::format("mode={} source={} pts100ns={} keep={} pictureValid={} picture={} gpuCompare={} over={} maxDiff={} gpuWaitMs={:.3f}",
+                            halfRateMode,pkt.sequence,pkt.pts.isUnknown()?0:pkt.pts.to100ns(),keep,picture!=nullptr,picture?*picture:0,
+                            gpuHalfPictured,gpuHalfPicture.over,gpuHalfPicture.max8,gpuHalfPictured?streamPictures.lastWaitMs():0.0));
                     if(!keep){
                         traceSourceSkip(pkt,"CaptureHalfRate",options.settings.revision);
                         std::lock_guard lock(mutex_);++snapshot_.captureRateSkipped;continue;
                     }
                     halfRatePhaseMoved=captureSampler.shifts()!=shifts;
                     if(halfRatePhaseMoved||(picture&&captureSampler.gridKept()%600==0))
-                        veyra::log::info("capture-rate",std::format("60->30 phase: mode={} shifts={} keptOnGrid={} secondCopiesKept={} repeatsSkipped={} repeatsHeld={}",
-                            halfRateMode,captureSampler.shifts(),captureSampler.gridKept(),captureSampler.secondCopiesKept(),captureSampler.repeatsSkipped(),captureSampler.repeatsHeld()));
+                        veyra::log::info("capture-rate",std::format("60->30 phase: mode={} shifts={} keptOnGrid={} secondCopiesKept={} repeatsSkipped={} repeatsHeld={} gpuPictures={} gpuWaitMaxMs={:.3f}",
+                            halfRateMode,captureSampler.shifts(),captureSampler.gridKept(),captureSampler.secondCopiesKept(),captureSampler.repeatsSkipped(),captureSampler.repeatsHeld(),
+                            gpuHalfPictured,dedupGpuWaitMaxMs));
                     pkt.duration={interval*2,10000000};
                 }
                 if(!halfRate)captureSampler.reset();
