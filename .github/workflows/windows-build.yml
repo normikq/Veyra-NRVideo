@@ -156,8 +156,8 @@ jobs:
 
       - name: Build and run live timing / content dedup unit tests
         run: |
-          cmake --build C: --parallel --target veyra_live_timing_tests
-          $exe = Get-ChildItem C: -Recurse -Filter veyra_live_timing_tests.exe | Select-Object -First 1
+          cmake --build C:\b --parallel --target veyra_live_timing_tests
+          $exe = Get-ChildItem C:\b -Recurse -Filter veyra_live_timing_tests.exe | Select-Object -First 1
           if (-not $exe) { throw 'veyra_live_timing_tests.exe not found' }
           # Print every PASS/FAIL line before judging the exit code.
           $PSNativeCommandUseErrorActionPreference = $false
