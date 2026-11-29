@@ -63,8 +63,13 @@ public:
     // captureSequence is supplied only with all-callback PictureReference ids:
     // their low 56 bits count new pictures even if the engine missed a sample.
     // Engine-only comparisons have no knowledge of skipped pictures, so pass 0.
+    // halfCadenceHold (2026-11-29): only the still-screen hold follows a learned
+    // 30-in-60 cadence (one hold every second sample instead of every sample);
+    // unlike preserveCaptureCadence it never moves the timestamp of a new
+    // picture. Streams and window capture measured up to 60 holds a second.
     Decision observe(const uint64_t* picture, int64_t pts, int64_t transport, bool boundary,
-                     int64_t hintPeriod = 0, uint64_t captureSequence = 0, bool preserveCaptureCadence = false) {
+                     int64_t hintPeriod = 0, uint64_t captureSequence = 0, bool preserveCaptureCadence = false,
+                     bool halfCadenceHold = false) {
         Decision d;
         ++stats_.observed;
         if (transport <= 0) transport = 166667;
@@ -88,7 +93,7 @@ public:
             // Wait at least one 24 Hz content period before holding at high
             // transport rates, where an ordinary picture spans more samples.
             constexpr int64_t slowContentPeriod=416667;
-            const bool halfCadence = preserveCaptureCadence && nearHalfCadence(transport);
+            const bool halfCadence = (preserveCaptureCadence || halfCadenceHold) && nearHalfCadence(transport);
             const auto transportWait = transport >= 250000 ? transport * 7 / 8 :
                 std::max(transport * 23 / 8, slowContentPeriod);
             // First hold on slot four, with one quarter slot of clock tolerance.
@@ -100,8 +105,10 @@ public:
             holding_=true;
             ++stats_.held;
             d.holdInterval = halfCadence ? transport * 2 : transport;
+            // Timing::Hold carries the capture phase shift of preserveCaptureCadence;
+            // a hold-only half cadence keeps the sample time like any other hold.
             return keep(d, pts, previous, transport, picture,
-                        halfCadence ? Timing::Hold : Timing::Sample, "hold");
+                        halfCadence && preserveCaptureCadence ? Timing::Hold : Timing::Sample, "hold");
         }
         holding_ = false;
         return keep(d, pts, previous, transport, picture, Timing::Cadence, "new", hintPeriod,

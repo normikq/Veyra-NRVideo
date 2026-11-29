@@ -892,6 +892,24 @@ int main(){
             const auto steady=present(true,30);
             check(steady.lowFps>88&&steady.missed==0,"dedup 30-in-60 3X: steady cadence stays smooth");
         }
+        {
+            // halfCadenceHold: a 30-in-60 game that stops moving is held every second
+            // sample, and the timestamps of its new pictures are unchanged.
+            ContentDedup plain, halved;constexpr int64_t dt=166667;
+            int plainHeld=0, halvedHeld=0; bool samePts=true;
+            for(int i=0;i<600;++i){
+                const uint64_t id=i<300?uint64_t(i/2):150;   // 5 s of 30 fps motion, then a still screen
+                const auto a=plain.observe(&id,i*dt,dt,i==0), b=halved.observe(&id,i*dt,dt,i==0,0,0,false,true);
+                if(i<300&&a.keep!=b.keep)samePts=false;
+                if(i<300&&a.keep&&b.keep&&a.contentPts!=b.contentPts)samePts=false;
+                if(i>=360){plainHeld+=a.keep;halvedHeld+=b.keep;}
+            }
+            check(plainHeld>=230&&halvedHeld>=115&&halvedHeld<=121,"half-cadence hold: a still 30 fps game is held about 30 times a second, not 60");
+            check(samePts,"half-cadence hold: moving pictures keep exactly the same decisions and timestamps");
+            ContentDedup sixty;int sixtyHeld=0;
+            for(int i=0;i<600;++i){const uint64_t id=i<300?uint64_t(i):300;const auto d=sixty.observe(&id,i*dt,dt,i==0,0,0,false,true);if(i>=360)sixtyHeld+=d.keep;}
+            check(sixtyHeld>=230,"half-cadence hold: a 60 fps source keeps holding every sample");
+        }
         {const auto r=run(60.0,[](int i){return int64_t(i);},n,0,0,166667);
          check(r.kept==n&&r.regularSpans==r.spans,"dedup true 60: nothing dropped, timing unchanged");}
         {// +-1 per sample: two samples of one picture differ by up to 2, like the T911 (card_diff.py).

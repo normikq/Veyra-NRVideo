@@ -3287,8 +3287,12 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     const int64_t hint=content==ContentRate::Fps30?333333:content==ContentRate::Fps50?200000:content==ContentRate::Fps60?166667:0;
                     const auto* capturedPicture=pipeline::captureUploadFrame(frame);
                     const auto pictureSequence=capturedPicture&&capturedPicture->pictureValid?pkt.sequence:0;
+                    // GPU-numbered streams and window capture hold still screens on the learned
+                    // 30-in-60 cadence too (up to 60 holds a second were measured), without the
+                    // card-calibrated phase handling of captureCadenceRepair.
+                    const bool halfCadenceHold=gpuPictured&&contentRate==ContentRate::Auto;
                     const auto decision=contentDedup.observe(pictured?&picture.id:nullptr,pkt.pts.to100ns(),interval,boundary,
-                        hint,pictureSequence,captureCadenceRepair);
+                        hint,pictureSequence,captureCadenceRepair,halfCadenceHold);
                     const double dedupUs=elapsedMs(compareStart)*1000;
                     if(veyra::log::verboseFrameLogs())veyra::log::info("content-dedup-frame",std::format("source={} pts100ns={} keep={} reason={} picture={:x} withinBand={} over={} maxDiff={} contentPts100ns={} intervalMs={:.3f} cpuUs={:.1f} gpuCompare={} gpuWaitMs={:.3f}",
                         pkt.sequence,pkt.pts.to100ns(),decision.keep,decision.reason,pictured?picture.id:0,picture.repeat,picture.over,picture.max8,decision.contentPts,decision.interval/1e4,dedupUs,gpuPictured,gpuPictured?streamPictures.lastWaitMs():0.0));
